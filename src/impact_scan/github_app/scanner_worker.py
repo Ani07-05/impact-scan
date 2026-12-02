@@ -33,6 +33,7 @@ if ripgrep_path.exists():
 from .queue_manager import QueueManager
 from .github_client import GitHubClient
 from .comment_formatter import CommentFormatter
+from ..ml.diff import FileDiff, filter_to_changed_lines, parse_patch
 from ..utils.schema import Severity
 
 # Configure logging
@@ -41,6 +42,25 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+def risk_markdown(repo_path: Path, base_ref: str) -> str:
+    """Change-risk section for the PR comment; empty when no trained model is installed."""
+    from ..risk_cli import DEFAULT_MODEL_DIR
+
+    if not (DEFAULT_MODEL_DIR / "model.skops").exists():
+        return ""
+    try:
+        from ..ml import artifact
+        from ..ml.render import to_markdown
+        from ..ml.service import read_changes, score_changes
+
+        model, _ = artifact.load(DEFAULT_MODEL_DIR)
+        changes = read_changes(repo_path, f"origin/{base_ref}..HEAD")
+        return to_markdown(score_changes(model, changes))
+    except Exception as e:
+        logger.warning(f"Risk scoring skipped: {e}")
+        return ""
 
 
 class RepoCache:
@@ -241,6 +261,7 @@ class ScannerWorker:
         repo_path: Path,
         file_paths: list[str],
         tier: str = "free",
+        file_diffs: Optional[list[FileDiff]] = None,
     ) -> Dict[str, Any]:
         """Run Impact Scan on changed files.
 
@@ -284,6 +305,10 @@ class ScannerWorker:
 
             # Run scan
             scan_result = run_scan(config)
+            findings = scan_result.findings
+            total_findings = len(findings)
+            if file_diffs:
+                findings = filter_to_changed_lines(findings, repo_path, file_diffs)
 
             scan_duration = time.time() - start_time
 
@@ -291,7 +316,8 @@ class ScannerWorker:
             return {
                 "files_scanned": len(file_paths),
                 "scan_duration_seconds": scan_duration,
-                "findings": scan_result.findings,
+                "findings": findings,
+                "total_findings": total_findings,
                 "changed_files": file_paths,
             }
 
@@ -413,6 +439,9 @@ class ScannerWorker:
             truncated=truncated,
         )
 
+        if scan_results.get("risk_markdown"):
+            comment_body += "\n\n" + scan_results["risk_markdown"]
+
         self.github_client.edit_comment(
             installation_id=installation_id,
             repo_full_name=repo_full_name,
@@ -500,12 +529,17 @@ class ScannerWorker:
                 head_ref=head_ref,
             )
 
-            # Run scan
+            pr_files = self.github_client.get_pr_files(installation_id, repo_full_name, pr_number)
+            file_diffs = [parse_patch(f["filename"], f["patch"]) for f in pr_files if f.get("patch")]
+
             scan_results = self.run_scan(
                 repo_path=repo_path,
                 file_paths=file_paths,
                 tier=tier,
+                file_diffs=file_diffs,
             )
+
+            scan_results["risk_markdown"] = risk_markdown(repo_path, base_ref)
 
             # Post initial comment
             comment_id = self.post_initial_comment(

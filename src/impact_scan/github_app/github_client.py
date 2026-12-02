@@ -335,6 +335,7 @@ class GitHubClient:
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github.v3+json",
             },
+            params={"per_page": 100},
             timeout=10,
         )
         response.raise_for_status()
