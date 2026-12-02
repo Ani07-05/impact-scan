@@ -65,6 +65,17 @@ Run in automated environments:
 impact-scan scan . --fix-auto --yes --min-severity high
 ```
 
+## Change-risk ranking (ML)
+
+Rank commits by calibrated probability of introducing a vulnerability, with abstention and influential hunks:
+
+```bash
+pip install 'impact-scan[ml]'
+impact-scan risk score origin/main..HEAD
+```
+
+Training, evaluation protocol and limitations: [docs/RISK.md](docs/RISK.md).
+
 ## Configuration
 
 Create a `.impact-scan.yml` file in your root directory:

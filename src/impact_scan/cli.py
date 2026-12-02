@@ -168,6 +168,13 @@ def _generate_ignore_rules_yaml(findings: list, limit: int = 50) -> str:
     return yaml_output
 
 
+from impact_scan.public_env_cli import public_env  # noqa: E402
+from impact_scan.risk_cli import risk_app  # noqa: E402
+
+app.add_typer(risk_app, name="risk")
+app.command("public-env")(public_env)
+
+
 @app.command("scan")
 def scan_command(
     path: Path = typer.Argument(
